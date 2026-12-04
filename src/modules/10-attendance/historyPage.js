@@ -5,7 +5,7 @@ import { escapeHtml } from '../../core/pages'
 import { statusLabels } from './attendance'
 import { page, filterForm } from './pageLayout'
 /** Renders records already fetched by the router; it does not query or filter storage. */
-export function renderHistory(base, records, filter, errors = {}, saved = false) {
+export function renderHistory({ base, records, filter, errors = {}, saved = false }) {
   return page(
     base,
     'Attendance history',

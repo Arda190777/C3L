@@ -2,32 +2,34 @@
  * @brief HTML form, history page and JSON endpoints mounted by the shared router.
  */
 import { Elysia, t } from 'elysia'
-import { validateAttendance, validateFilter, validateParticipation } from './attendance'
+import {
+  REQUEST_LIMITS,
+  validateAttendance,
+  validateFilter,
+  validateParticipation,
+} from './attendance'
 import { renderForm, renderHistory } from './pages'
 import { renderParticipation } from './participationPage'
 import { renderStatistics, renderReport } from './reportPages'
 import { attendanceCsv } from './reportExport'
 import specification from './openapi.json'
-// Elysia's schema checks request shape and string types before the POST handlers run.
-// These outer limits are larger than the business limits in validateAttendance(),
-// allowing that validator to return useful field messages for ordinary length errors.
+
 const inputSchema = t.Object({
-  courseId: t.String({ maxLength: 200 }),
-  studentId: t.String({ maxLength: 200 }),
-  date: t.String({ maxLength: 30 }),
-  status: t.String({ maxLength: 30 }),
-  notes: t.Optional(t.String({ maxLength: 1000 })),
+  courseId: t.String({ maxLength: REQUEST_LIMITS.courseId }),
+  studentId: t.String({ maxLength: REQUEST_LIMITS.studentId }),
+  date: t.String({ maxLength: REQUEST_LIMITS.date }),
+  status: t.String({ maxLength: REQUEST_LIMITS.status }),
+  notes: t.Optional(t.String({ maxLength: REQUEST_LIMITS.notes })),
 })
 const participationSchema = t.Object({
-  courseId: t.String({ maxLength: 200 }),
-  studentId: t.String({ maxLength: 200 }),
-  date: t.String({ maxLength: 30 }),
-  activity: t.String({ maxLength: 300 }),
-  score: t.Union([t.String({ maxLength: 30 }), t.Number()]),
-  notes: t.Optional(t.String({ maxLength: 1000 })),
+  courseId: t.String({ maxLength: REQUEST_LIMITS.courseId }),
+  studentId: t.String({ maxLength: REQUEST_LIMITS.studentId }),
+  date: t.String({ maxLength: REQUEST_LIMITS.date }),
+  activity: t.String({ maxLength: REQUEST_LIMITS.activity }),
+  score: t.Union([t.String({ maxLength: REQUEST_LIMITS.score }), t.Number()]),
+  notes: t.Optional(t.String({ maxLength: REQUEST_LIMITS.notes })),
 })
-// Both history endpoints use this same conversion. ?? supplies empty strings for
-// missing parameters, and trim() removes surrounding whitespace from ID filters.
+
 function historyFilter(query) {
   return {
     courseId: (query.courseId ?? '').trim(),
@@ -36,6 +38,7 @@ function historyFilter(query) {
     to: (query.to ?? '').trim(),
   }
 }
+
 /** Parses and validates the four history filters used by every read route. */
 function readFilter(query, set) {
   const filter = historyFilter(query)
@@ -44,24 +47,73 @@ function readFilter(query, set) {
   if (!valid) set.status = 422
   return { filter, errors, valid }
 }
+
+function normalize(body) {
+  return { ...body, notes: body.notes ?? '' }
+}
+
 /** Uses injected storage so route tests never write to the demo database. */
 export function createAttendanceRouter(store, base) {
-  function summaryPage(type, query, set) {
-    const { filter, errors, valid } = readFilter(query, set)
-    const render = type === 'statistics' ? renderStatistics : renderReport
-    if (!valid) return render(base, null, filter, errors)
+  function saveAttendance(input, set) {
+    const errors = validateAttendance(input)
+    if (Object.keys(errors).length > 0) {
+      set.status = 422
+      return { errors }
+    }
     try {
-      const data = type === 'statistics' ? store.getStatistics(filter) : store.getReport(filter)
-      return render(base, data, filter)
+      return { record: store.save(input) }
     } catch {
       set.status = 503
-      return render(base, null, filter, {
-        storage: 'Could not load the summary. Please try again.',
-      })
+      return { error: 'Could not save attendance. Please try again.' }
     }
   }
+
+  function saveParticipation(input, set) {
+    const errors = validateParticipation(input)
+    if (Object.keys(errors).length > 0) {
+      set.status = 422
+      return { errors }
+    }
+    try {
+      return { record: store.saveParticipation(input) }
+    } catch {
+      set.status = 503
+      return { error: 'Could not save participation. Please try again.' }
+    }
+  }
+
+  function readSummary({ query, set, load, render, error }) {
+    const { filter, errors, valid } = readFilter(query, set)
+    if (!valid) return render(base, null, filter, errors)
+    try {
+      return render(base, load(filter), filter)
+    } catch {
+      set.status = 503
+      return render(base, null, filter, { storage: error })
+    }
+  }
+
+  function statisticsPage(query, set) {
+    return readSummary({
+      query,
+      set,
+      load: (filter) => store.getStatistics(filter),
+      render: renderStatistics,
+      error: 'Could not load statistics. Please try again.',
+    })
+  }
+
+  function reportPage(query, set) {
+    return readSummary({
+      query,
+      set,
+      load: (filter) => store.getReport(filter),
+      render: renderReport,
+      error: 'Could not load the report. Please try again.',
+    })
+  }
+
   // Paths are relative to the module mount: '/' becomes '/10-attendance' in C3L.
-  // Passing the store in makes the router usable with a separate database in tests.
   return new Elysia()
     .onRequest(({ set }) => {
       set.headers['Cache-Control'] = 'no-store'
@@ -71,26 +123,10 @@ export function createAttendanceRouter(store, base) {
     .post(
       '/attendance',
       ({ body, set }) => {
-        // body holds submitted fields; set controls the HTTP response. Normalize
-        // omitted notes to '', so validation and storage can treat notes as a string.
-        const input = { ...body, notes: body.notes ?? '' }
-        const errors = validateAttendance(input)
-        // An empty errors object has zero keys. 422 means the supplied values are invalid;
-        // re-render the form with its previous values instead of discarding the user's work.
-        if (Object.keys(errors).length) {
-          set.status = 422
-          return renderForm(base, input, errors)
-        }
-        try {
-          store.save(input)
-        } catch {
-          // 503 reports a storage failure with a readable message, without exposing
-          // the database path or internal exception in the response.
-          set.status = 503
-          return renderForm(base, input, {
-            storage: 'Could not save attendance. Please try again.',
-          })
-        }
+        const input = normalize(body)
+        const result = saveAttendance(input, set)
+        if (result.errors) return renderForm(base, input, result.errors)
+        if (result.error) return renderForm(base, input, { storage: result.error })
         // URLSearchParams encodes the saved IDs for a filtered history URL.
         const query = new URLSearchParams({
           courseId: input.courseId.trim(),
@@ -107,22 +143,26 @@ export function createAttendanceRouter(store, base) {
       { body: inputSchema },
     )
     .get('/history', ({ query, set }) => {
-      // The HTML history page and JSON history endpoint share filter/storage rules;
-      // this route passes the resulting rows to the history view to build a table.
       const { filter, errors, valid } = readFilter(query, set)
-      if (!valid) return renderHistory(base, [], filter, errors)
+      if (!valid) return renderHistory({ base, records: [], filter, errors })
       try {
-        // saved=1 controls the confirmation banner after a successful form redirect.
-        return renderHistory(base, store.list(filter), filter, {}, query.saved === '1')
+        return renderHistory({
+          base,
+          records: store.list(filter),
+          filter,
+          saved: query.saved === '1',
+        })
       } catch {
         set.status = 503
-        return renderHistory(base, [], filter, {
-          storage: 'Could not load attendance. Please try again.',
+        return renderHistory({
+          base,
+          records: [],
+          filter,
+          errors: { storage: 'Could not load attendance. Please try again.' },
         })
       }
     })
     .get('/api/attendance', ({ query, set }) => {
-      // Returning an object lets Elysia produce JSON for API clients instead of HTML.
       const { filter, errors, valid } = readFilter(query, set)
       if (!valid) return { errors }
       try {
@@ -132,61 +172,45 @@ export function createAttendanceRouter(store, base) {
         return { error: 'Could not load attendance.' }
       }
     })
-    .post(
-      '/api/attendance',
-      ({ body, set }) => {
-        // JSON writes use the same validation and save() operation as the browser form,
-        // but return the saved record directly instead of redirecting to a page.
-        const input = { ...body, notes: body.notes ?? '' }
-        const errors = validateAttendance(input)
-        if (Object.keys(errors).length) {
-          set.status = 422
-          return { errors }
-        }
-        try {
-          return { record: store.save(input) }
-        } catch {
-          set.status = 503
-          return { error: 'Could not save attendance.' }
-        }
-      },
-      { body: inputSchema },
-    )
+    .post('/api/attendance', ({ body, set }) => saveAttendance(normalize(body), set), {
+      body: inputSchema,
+    })
     .get('/participation', ({ query, set }) => {
       const { filter, errors, valid } = readFilter(query, set)
-      if (!valid) return renderParticipation(base, undefined, [], filter, {}, false, errors)
+      if (!valid) return renderParticipation({ base, records: [], filter, filterErrors: errors })
       try {
-        return renderParticipation(
+        return renderParticipation({
           base,
-          undefined,
-          store.listParticipation(filter),
+          records: store.listParticipation(filter),
           filter,
-          {},
-          query.saved === '1',
-        )
+          saved: query.saved === '1',
+        })
       } catch {
         set.status = 503
-        return renderParticipation(base, undefined, [], filter, {
-          storage: 'Could not load participation. Please try again.',
+        return renderParticipation({
+          base,
+          records: [],
+          filter,
+          errors: { storage: 'Could not load participation. Please try again.' },
         })
       }
     })
     .post(
       '/participation',
       ({ body, set }) => {
-        const input = { ...body, notes: body.notes ?? '' }
-        const errors = validateParticipation(input)
+        const input = normalize(body)
+        const result = saveParticipation(input, set)
         const filter = historyFilter({})
-        if (Object.keys(errors).length > 0) {
-          set.status = 422
-          return renderParticipation(base, input, [], filter, errors)
+        if (result.errors) {
+          return renderParticipation({ base, input, records: [], filter, errors: result.errors })
         }
-        try {
-          store.saveParticipation(input)
-        } catch {
-          set.status = 503
-          return renderParticipation(base, input, [], filter, {
-            storage: 'Could not save participation. Please try again.',
+        if (result.error) {
+          return renderParticipation({
+            base,
+            input,
+            records: [],
+            filter,
+            errors: { storage: result.error },
           })
         }
         const query = new URLSearchParams({
@@ -211,26 +235,11 @@ export function createAttendanceRouter(store, base) {
         return { error: 'Could not load participation.' }
       }
     })
-    .post(
-      '/api/participation',
-      ({ body, set }) => {
-        const input = { ...body, notes: body.notes ?? '' }
-        const errors = validateParticipation(input)
-        if (Object.keys(errors).length > 0) {
-          set.status = 422
-          return { errors }
-        }
-        try {
-          return { record: store.saveParticipation(input) }
-        } catch {
-          set.status = 503
-          return { error: 'Could not save participation.' }
-        }
-      },
-      { body: participationSchema },
-    )
-    .get('/statistics', ({ query, set }) => summaryPage('statistics', query, set))
-    .get('/reports', ({ query, set }) => summaryPage('reports', query, set))
+    .post('/api/participation', ({ body, set }) => saveParticipation(normalize(body), set), {
+      body: participationSchema,
+    })
+    .get('/statistics', ({ query, set }) => statisticsPage(query, set))
+    .get('/reports', ({ query, set }) => reportPage(query, set))
     .get('/api/statistics', ({ query, set }) => {
       const { filter, errors, valid } = readFilter(query, set)
       if (!valid) return { errors }

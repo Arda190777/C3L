@@ -11,6 +11,26 @@ export const statusLabels = {
   excused: 'Absent - excused',
   unexcused: 'Absent - unexcused',
 }
+/** Business limits shared by validation, route schemas and form markup. */
+export const LIMITS = {
+  courseId: 50,
+  studentId: 50,
+  notes: 300,
+  activity: 100,
+  date: 10,
+  score: 1,
+}
+// Route schemas accept wider values so the validators below can return field messages
+// instead of Elysia's JSON parse error. The extra room never reaches storage.
+export const REQUEST_LIMITS = {
+  courseId: LIMITS.courseId * 4,
+  studentId: LIMITS.studentId * 4,
+  date: LIMITS.date * 3,
+  notes: LIMITS.notes * 4,
+  activity: LIMITS.activity * 3,
+  score: LIMITS.score * 30,
+  status: 30,
+}
 /** Rejects impossible dates such as February 30 instead of allowing date rollover. */
 export function isValidDate(value) {
   // First require exactly YYYY-MM-DD and a nonzero year. The regular expression
@@ -34,14 +54,14 @@ function validateRecord(input) {
     if (
       typeof input[field] !== 'string' ||
       !input[field].trim() ||
-      input[field].trim().length > 50
+      input[field].trim().length > LIMITS[field]
     ) {
-      errors[field] = 'Enter an ID between 1 and 50 characters.'
+      errors[field] = `Enter an ID between 1 and ${LIMITS[field]} characters.`
     }
   }
   if (!isValidDate(input.date)) errors.date = 'Enter a valid date.'
-  if (typeof input.notes !== 'string' || input.notes.trim().length > 300) {
-    errors.notes = 'Use 300 characters or fewer.'
+  if (typeof input.notes !== 'string' || input.notes.trim().length > LIMITS.notes) {
+    errors.notes = `Use ${LIMITS.notes} characters or fewer.`
   }
   return errors
 }
@@ -61,9 +81,9 @@ export function validateParticipation(input) {
   if (
     typeof input.activity !== 'string' ||
     !input.activity.trim() ||
-    input.activity.trim().length > 100
+    input.activity.trim().length > LIMITS.activity
   ) {
-    errors.activity = 'Enter an activity between 1 and 100 characters.'
+    errors.activity = `Enter an activity between 1 and ${LIMITS.activity} characters.`
   }
   const score = typeof input.score === 'string' ? input.score.trim() : input.score
   const validScore =
@@ -78,8 +98,8 @@ export function validateParticipation(input) {
 export function validateFilter(filter) {
   const errors = {}
   for (const field of ['courseId', 'studentId']) {
-    if (typeof filter[field] !== 'string' || filter[field].length > 50) {
-      errors[field] = 'Use 50 characters or fewer.'
+    if (typeof filter[field] !== 'string' || filter[field].length > LIMITS[field]) {
+      errors[field] = `Use ${LIMITS[field]} characters or fewer.`
     }
   }
   // Unlike the attendance date, filter dates may be omitted. Validate only supplied dates.
