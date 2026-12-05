@@ -1,8 +1,9 @@
 /** Participation entry and history. UI responsibility: Jaspreet. */
 import { escapeHtml } from '../../core/pages'
+import { LIMITS } from './attendance'
 import { page, errorSummary, errorAttributes, fieldError, filterForm } from './pageLayout'
 
-export function renderParticipation(
+export function renderParticipation({
   base,
   input,
   records,
@@ -10,7 +11,7 @@ export function renderParticipation(
   errors = {},
   saved = false,
   filterErrors = {},
-) {
+}) {
   const values = input ?? {
     courseId: '',
     studentId: '',
@@ -20,10 +21,10 @@ export function renderParticipation(
     notes: '',
   }
   const fields = [
-    ['courseId', 'Course ID', 'text', 50],
-    ['studentId', 'Student ID', 'text', 50],
+    ['courseId', 'Course ID', 'text', LIMITS.courseId],
+    ['studentId', 'Student ID', 'text', LIMITS.studentId],
     ['date', 'Participation date', 'date', 0],
-    ['activity', 'Activity', 'text', 100],
+    ['activity', 'Activity', 'text', LIMITS.activity],
     ['score', 'Score (0-5)', 'number', 0],
   ]
 
@@ -40,7 +41,7 @@ export function renderParticipation(
             record,
           ) => `<tr><td>${escapeHtml(record.date)}</td><td>${escapeHtml(record.courseId)}</td>
         <td>${escapeHtml(record.studentId)}</td><td>${escapeHtml(record.activity)}</td>
-        <td>${record.score} / 5</td><td>${escapeHtml(record.notes) || '-'}</td></tr>`,
+        <td>${escapeHtml(String(record.score))} / 5</td><td>${escapeHtml(record.notes) || '-'}</td></tr>`,
         )
         .join('')}
       </tbody></table></div>`
@@ -63,7 +64,7 @@ export function renderParticipation(
         )
         .join('')}
         <div class="wide"><label for="notes">Notes (optional)</label><textarea id="notes" name="notes"
-        maxlength="300" rows="2" ${errorAttributes('notes', errors)}>${escapeHtml(values.notes)}</textarea>${fieldError('notes', errors)}</div>
+        maxlength="${LIMITS.notes}" rows="2" ${errorAttributes('notes', errors)}>${escapeHtml(values.notes)}</textarea>${fieldError('notes', errors)}</div>
       </div><p class="hint">Use a whole-number score from 0 to 5 for each activity. Saving the same course, student, date and activity corrects its score and notes.</p>
       <button type="submit">Save participation</button></form></section>
     ${filterForm(`${base}/participation`, filter, filterErrors)}

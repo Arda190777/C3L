@@ -2,6 +2,7 @@
  * @brief Shared page layout and accessible validation messages.
  */
 import { escapeHtml } from '../../core/pages'
+import { LIMITS } from './attendance'
 /**
  * Wraps either view in the same HTML document, navigation and CSS. base is the
  * module's URL prefix; title is plain text; content is HTML prepared by a view.
@@ -113,7 +114,7 @@ export function filterForm(path, filter, errors = {}) {
       .map(([field, label, type]) => {
         const id = `filter-${field}`
         return `<div><label for="${id}">${label}</label><input id="${id}" name="${field}" type="${type}"
-        ${type === 'text' ? 'maxlength="50"' : ''} value="${escapeHtml(filter[field])}"
+        ${type === 'text' ? `maxlength="${LIMITS.courseId}"` : ''} value="${escapeHtml(filter[field])}"
         ${errorAttributes(id, messages)}>${fieldError(id, messages)}</div>`
       })
       .join('')}
